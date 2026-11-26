@@ -39,7 +39,7 @@ async function main() {
     );
     create function public.has_role(uuid, public.app_role) returns boolean language sql stable as $$ select false $$;
   `);
-  const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20261125170000_create_image_order_atomic.sql'), 'utf8');
+  const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20261126144035_create_image_order_atomic.sql'), 'utf8');
   await db.exec(migration);
 
   const owner = '11111111-1111-4111-8111-111111111111';
