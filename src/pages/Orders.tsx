@@ -37,8 +37,9 @@ import * as XLSX from "xlsx";
 import { EditMatchedCity } from "@/components/EditMatchedCity";
 import { customerCityForMatching } from "@/lib/landingOrderForm";
 import { isolateLatin } from "@/lib/bidi";
-import { getEdgeFunctionErrorMessage } from "@/lib/edgeFunctionError";
 import { extractTextFromImage } from "@/lib/imageOcr";
+import { ImageOrderReviewDialog } from "@/components/ImageOrderReviewDialog";
+import { extractImageOrder, prepareImageForOrder, type ImageOrderReviewEntry } from "@/lib/imageOrderImport";
 import { useShippingErrorAliases, matchShippingError } from "@/hooks/useShippingErrorAliases";
 import { useStoreContext } from "@/hooks/useStoreContext";
 import { useUserContext } from "@/hooks/useUserContext";
@@ -202,6 +203,8 @@ const Orders = () => {
   const [openableMode, setOpenableMode] = useState<"yes" | "no">("yes");
   const [shippingOptionsOpen, setShippingOptionsOpen] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [imageReviewOpen, setImageReviewOpen] = useState(false);
+  const [imageReviewEntries, setImageReviewEntries] = useState<ImageOrderReviewEntry[]>([]);
   const [exportingShipped, setExportingShipped] = useState(false);
   const [shippedSearch, setShippedSearch] = useState("");
   const [shippedCarrierFilter, setShippedCarrierFilter] = useState<string>("all");
@@ -240,7 +243,13 @@ const Orders = () => {
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const PAGE_SIZE = 50;
   const [pageMap, setPageMap] = useState<Record<string, number>>({});
-  useEffect(() => { setSelectedOrders([]); setPendingCountryFilter('all'); setPageMap({}); }, [activeStoreId]);
+  useEffect(() => {
+    setSelectedOrders([]);
+    setPendingCountryFilter('all');
+    setPageMap({});
+    setImageReviewOpen(false);
+    setImageReviewEntries([]);
+  }, [activeStoreId]);
   const getPage = (key: string) => pageMap[key] || 1;
   const setPage = (key: string, p: number) => setPageMap((prev) => ({ ...prev, [key]: p }));
   const paginate = <T,>(arr: T[], key: string, serverTotal?: number) => {
@@ -425,89 +434,49 @@ const Orders = () => {
       toast({ title: "خطأ", description: "يجب أن تكون الملفات صوراً", variant: "destructive" });
       return;
     }
+    if (!activeStoreId) {
+      toast({ title: "خطأ", description: "اختر المتجر أولاً", variant: "destructive" });
+      return;
+    }
     setExtracting(true);
-    let success = 0;
-    let failed = 0;
-    const corrections: string[] = [];
+    const prepared: ImageOrderReviewEntry[] = [];
     const failures: string[] = [];
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      let token = session?.access_token;
-      if (!token) {
-        toast({ title: "خطأ", description: "يجب تسجيل الدخول أولاً", variant: "destructive" });
-        return;
-      }
-      const { data: refreshed } = await supabase.auth.refreshSession();
-      if (refreshed.session?.access_token) token = refreshed.session.access_token;
       for (const file of images) {
         try {
-          const dataUrl: string = await new Promise((resolve, reject) => {
-            const r = new FileReader();
-            r.onload = () => resolve(r.result as string);
-            r.onerror = reject;
-            r.readAsDataURL(file);
+          toast({ title: "جاري تحليل الصورة بالذكاء الاصطناعي...", description: file.name });
+          const image = await prepareImageForOrder(file);
+          let result;
+          try {
+            result = await extractImageOrder(activeStoreId, image);
+          } catch (aiFailure) {
+            const message = aiFailure instanceof Error ? aiFailure.message : "";
+            if (!/ذكاء|AI|model|provider/i.test(message)) throw aiFailure;
+            toast({ title: "تعذر تحليل الصورة بالذكاء الاصطناعي", description: "جاري تجربة OCR الاحتياطي" });
+            const ocrText = await extractTextFromImage(image);
+            if (ocrText.trim().length < 8) throw aiFailure;
+            result = await extractImageOrder(activeStoreId, "", ocrText);
+          }
+          prepared.push({
+            id: crypto.randomUUID(),
+            fileName: file.name,
+            previewUrl: image,
+            draft: result.draft,
+            catalog: result.catalog,
+            warnings: result.warnings || [],
+            parseMethod: result.parse_method,
           });
-          toast({ title: "جاري قراءة الصورة...", description: file.name });
-          const ocrText = await extractTextFromImage(dataUrl);
-          if (!ocrText || ocrText.length < 8) {
-            throw new Error("لم يُستخرج نص كافٍ من الصورة — جرّب صورة أوضح");
-          }
-          const { data, error } = await supabase.functions.invoke("extract-order-from-image", {
-            body: { text: ocrText, store_id: activeStoreId },
-            ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-          });
-          if (error) {
-            const msg = await getEdgeFunctionErrorMessage(error, data);
-            throw new Error(msg);
-          }
-          if ((data as any)?.error) throw new Error(String((data as any).error));
-          success++;
-          const ord = (data as any)?.order;
-          const ext = (data as any)?.extracted;
-          const unmatched = (data as any)?.unmatched_products as string[] | undefined;
-          if (ord) {
-            const origCity = ext?.city || "—";
-            const origAddr = ext?.address || "—";
-            const newCity = ord.matched_zone_name || ord.city || "—";
-            const newArea = ord.matched_area_name || "—";
-            const changed = newCity !== origCity || newArea !== origAddr;
-            const productNote = unmatched?.length
-              ? ` — منتج غير مرتبط: ${unmatched.join("، ")}`
-              : ord.product_id ? " — مرتبط بمنتج محلي ✓" : "";
-            corrections.push(
-              `• ${ord.product_name || "—"} | ${ord.phone || "—"}: ${newCity} / ${newArea}${changed ? " ✓" : ""}${productNote}`
-            );
-          }
         } catch (err: unknown) {
           console.error("Extract failed for", file.name, err);
-          failed++;
           const msg = err instanceof Error ? err.message : "خطأ غير معروف";
           failures.push(`${file.name}: ${msg}`);
         }
       }
-      toast({
-        title: failed && !success
-          ? `فشل إنشاء الطلب${failures[0] ? `: ${failures[0].split(": ").slice(1).join(": ")}` : ""}`
-          : `تم إنشاء ${success} طلب${failed ? ` — فشل ${failed}` : ""}`,
-        description: (corrections.length || failures.length)
-          ? ((<div className="text-xs space-y-1 mt-1 max-h-48 overflow-y-auto" dir="rtl">
-              {corrections.length > 0 && (
-                <>
-                  <div className="font-semibold">الطلبات المستخرجة:</div>
-                  {corrections.map((c, i) => <div key={`ok-${i}`}>{c}</div>)}
-                </>
-              )}
-              {failures.length > 0 && (
-                <>
-                  <div className="font-semibold text-destructive mt-2">أخطاء:</div>
-                  {failures.map((f, i) => <div key={`err-${i}`} className="text-destructive">{f}</div>)}
-                </>
-              )}
-            </div>) as any)
-          : undefined,
-        variant: failed && !success ? "destructive" : "default",
-      });
-      fetchOrders();
+      if (prepared.length) {
+        setImageReviewEntries(prepared);
+        setImageReviewOpen(true);
+      }
+      if (failures.length) toast({ title: prepared.length ? `تم تجهيز ${prepared.length} صورة — فشل ${failures.length}` : "تعذر قراءة الصور", description: failures[0], variant: "destructive" });
     } finally {
       setExtracting(false);
     }
@@ -2807,6 +2776,15 @@ const Orders = () => {
           setOpenableMode(opts.openable_code === "Y" ? "yes" : "no");
           handleShipToCompany(opts);
         }}
+      />
+
+      <ImageOrderReviewDialog
+        open={imageReviewOpen}
+        storeId={activeStoreId}
+        entries={imageReviewEntries}
+        onEntriesChange={setImageReviewEntries}
+        onClose={() => { setImageReviewOpen(false); setImageReviewEntries([]); }}
+        onCreated={() => { void fetchOrders(); }}
       />
 
       <AlertDialog open={!!confirmNoteOpen} onOpenChange={(o) => { if (!o) { setConfirmNoteOpen(null); setConfirmNoteValue(""); } }}>

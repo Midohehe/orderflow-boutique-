@@ -1,13 +1,8 @@
-// Reads order text (from browser OCR) or image (AI fallback), parses via templates,
-// matches local products (including color/size variants), and creates the order.
+// Extracts a reviewable order draft from an image, then atomically creates it
+// only after the signed-in user confirms the corrected fields.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { chatCompletions, getAiConfig, getAiModel } from "../_shared/ai-client.ts";
-import {
-  type CatalogProduct,
-  findProduct,
-  normAr,
-  parseOrderText,
-} from "../_shared/order-text-parser.ts";
+import { type CatalogProduct, findProduct, normAr, parseOrderText } from "../_shared/order-text-parser.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -15,103 +10,73 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function decodeJwt(token: string): Record<string, unknown> | null {
-  try {
-    const part = token.split(".")[1];
-    if (!part) return null;
-    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
-    const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
-    const jsonStr = new TextDecoder().decode(
-      Uint8Array.from(atob(b64 + pad), (c) => c.charCodeAt(0)),
-    );
-    return JSON.parse(jsonStr);
-  } catch {
-    return null;
-  }
+type Product = CatalogProduct;
+type RawItem = Record<string, unknown>;
+
+function json(payload: Record<string, unknown>, status = 200) {
+  return new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
 
-function matchItems(rawItems: Record<string, unknown>[], catalog: CatalogProduct[]) {
-  return rawItems.map((it) => {
-    const nameRaw = String(it.product_name || "").trim();
-    const prod = findProduct(nameRaw, catalog);
-    const colorRaw = it.selected_color ? String(it.selected_color).trim() : null;
-    const sizeRaw = it.selected_size ? String(it.selected_size).trim() : null;
-    const color = prod && colorRaw
-      ? (prod.colors || []).find((c) => normAr(c) === normAr(colorRaw)) || null
-      : null;
-    const size = prod && sizeRaw
-      ? (prod.sizes || []).find((s) => normAr(s) === normAr(sizeRaw)) || null
-      : null;
-    const qty = Math.max(1, Math.min(999, Math.floor(Number(it.quantity) || 1)));
-    const extractedUnit = Number(it.unit_price) || 0;
-    const unit = extractedUnit > 0
-      ? extractedUnit
-      : prod
-        ? Number(prod.price) || 0
-        : 0;
+function cleanText(value: unknown, max = 300) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function cleanPhone(value: unknown) {
+  return String(value ?? "").replace(/[^0-9+]/g, "").replace(/(?!^)\+/g, "").slice(0, 20);
+}
+
+function matchItems(rawItems: RawItem[], catalog: Product[]) {
+  return rawItems.slice(0, 50).map((item) => {
+    const requestedId = cleanText(item.product_id, 80);
+    const nameRaw = cleanText(item.product_name, 200);
+    const product = catalog.find((candidate) => candidate.id === requestedId) || findProduct(nameRaw, catalog);
+    const colorRaw = cleanText(item.selected_color, 100);
+    const sizeRaw = cleanText(item.selected_size, 100);
+    const selectedColor = product && colorRaw ? (product.colors || []).find((color) => normAr(color) === normAr(colorRaw)) || null : null;
+    const selectedSize = product && sizeRaw ? (product.sizes || []).find((size) => normAr(size) === normAr(sizeRaw)) || null : null;
+    const quantity = Math.max(1, Math.min(999, Math.floor(Number(item.quantity) || 1)));
+    const extractedPrice = Number(item.unit_price);
+    const unitPrice = Number.isFinite(extractedPrice) && extractedPrice > 0 ? extractedPrice : Number(product?.price || 0);
     return {
-      product_id: prod?.id || null,
-      product_name: prod?.name || nameRaw || "غير محدد",
-      selected_color: color,
-      selected_size: size,
-      quantity: qty,
-      unit_price: unit,
-      subtotal: unit * qty,
-      matched: !!prod,
+      product_id: product?.id || null,
+      product_name: product?.name || nameRaw,
+      selected_color: selectedColor,
+      selected_size: selectedSize,
+      quantity,
+      unit_price: unitPrice,
+      matched: Boolean(product),
     };
   });
 }
 
-async function extractWithAi(image: string, catalog: CatalogProduct[]) {
-  const productHints = catalog.map((p) => {
-    const colors = (p.colors || []).join("، ") || "—";
-    const sizes = (p.sizes || []).join("، ") || "—";
-    return `- "${p.name}" | السعر: ${p.price} | الألوان: [${colors}] | المقاسات: [${sizes}]`;
+async function extractWithAi(image: string, catalog: Product[]) {
+  const hints = catalog.map((product) => {
+    const variants = [...(product.colors || []), ...(product.sizes || [])].join("، ");
+    return `- id=${product.id} | ${product.name} | السعر ${product.price}${variants ? ` | المتغيرات: ${variants}` : ""}`;
   }).join("\n");
-
-  const aiRes = await chatCompletions({
-    model: getAiModel("google/gemini-2.5-flash"),
+  const response = await chatCompletions({
+    model: Deno.env.get("AI_VISION_MODEL") || getAiModel("google/gemini-2.5-flash"),
+    temperature: 0,
     messages: [
       {
         role: "system",
-        content: `استخرج الطلب من الصورة بالعربية. أعد JSON عبر save_order.
-قائمة المنتجات: ${productHints || "(لا يوجد)"}`,
+        content: `اقرأ صورة طلب متجر بدقة. لا تخمّن البيانات غير الظاهرة. أعد النتيجة عبر save_order فقط.
+طابق كل منتج مع القائمة وأعد product_id عند وجود تطابق واضح. السعر المطلوب هو سعر القطعة وليس الإجمالي.
+قائمة منتجات هذا المتجر:
+${hints || "(لا توجد منتجات)"}`,
       },
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "استخرج بيانات الطلب:" },
-          { type: "image_url", image_url: { url: image } },
-        ],
-      },
+      { role: "user", content: [{ type: "text", text: "استخرج اسم العميل والهاتف والمدينة والعنوان والتوصيل وكل المنتجات والمتغيرات والكميات والأسعار." }, { type: "image_url", image_url: { url: image } }] },
     ],
     tools: [{
       type: "function",
       function: {
         name: "save_order",
+        description: "Return only fields that are visible in the image.",
         parameters: {
           type: "object",
           properties: {
-            items: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  product_name: { type: "string" },
-                  selected_color: { type: "string" },
-                  selected_size: { type: "string" },
-                  quantity: { type: "number" },
-                  unit_price: { type: "number" },
-                },
-                required: ["product_name", "quantity"],
-              },
-            },
-            customer_name: { type: "string" },
-            phone: { type: "string" },
-            city: { type: "string" },
-            address: { type: "string" },
-            shipping_fee: { type: "number" },
-            total_price: { type: "number" },
+            customer_name: { type: "string" }, phone: { type: "string" }, city: { type: "string" }, address: { type: "string" }, shipping_fee: { type: "number" },
+            items: { type: "array", items: { type: "object", properties: { product_id: { type: "string" }, product_name: { type: "string" }, selected_color: { type: "string" }, selected_size: { type: "string" }, quantity: { type: "integer" }, unit_price: { type: "number" } }, required: ["product_name", "quantity"] } },
           },
           required: ["items"],
         },
@@ -119,226 +84,126 @@ async function extractWithAi(image: string, catalog: CatalogProduct[]) {
     }],
     tool_choice: { type: "function", function: { name: "save_order" } },
   });
+  if (!response.ok) {
+    console.error("image AI provider failed", response.status);
+    throw new Error("خدمة الذكاء الاصطناعي غير متاحة حاليًا");
+  }
+  const body = await response.json();
+  const argumentsText = body?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+  if (!argumentsText) throw new Error("لم يتمكن الذكاء الاصطناعي من قراءة بيانات الطلب");
+  try {
+    return JSON.parse(argumentsText) as Record<string, unknown>;
+  } catch {
+    throw new Error("أعاد الذكاء الاصطناعي نتيجة غير مكتملة");
+  }
+}
 
-  if (!aiRes.ok) throw new Error("فشل استخراج البيانات بالذكاء الاصطناعي");
-  const ai = await aiRes.json();
-  const argsStr = ai?.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-  if (!argsStr) throw new Error("لم يتمكن الذكاء الاصطناعي من قراءة الصورة");
-  return JSON.parse(argsStr) as Record<string, unknown>;
+function buildReviewDraft(fields: Record<string, unknown>, catalog: Product[]) {
+  const rawItems = Array.isArray(fields.items) ? fields.items.filter((item) => item && typeof item === "object") as RawItem[] : [];
+  const items = matchItems(rawItems, catalog);
+  const warnings: string[] = [];
+  if (!cleanText(fields.customer_name)) warnings.push("اسم العميل غير واضح");
+  if (cleanPhone(fields.phone).replace(/\D/g, "").length < 8) warnings.push("رقم الهاتف غير واضح أو ناقص");
+  if (!cleanText(fields.city)) warnings.push("المدينة أو المنطقة غير واضحة");
+  if (!items.length) warnings.push("لم يتم العثور على منتجات في الصورة");
+  items.forEach((item, index) => {
+    if (!item.matched) warnings.push(`المنتج في السطر ${index + 1} غير مرتبط بمنتج من المتجر`);
+    if (item.unit_price <= 0) warnings.push(`سعر المنتج في السطر ${index + 1} غير واضح`);
+  });
+  return {
+    draft: {
+      request_id: crypto.randomUUID(),
+      customer_name: cleanText(fields.customer_name, 160),
+      phone: cleanPhone(fields.phone),
+      city: cleanText(fields.city, 160),
+      address: cleanText(fields.address, 500),
+      shipping_fee: Math.max(0, Number(fields.shipping_fee) || 0),
+      items,
+    },
+    warnings: [...new Set(warnings)],
+  };
 }
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   try {
-    const authHeader = req.headers.get("Authorization") ?? "";
-    if (!authHeader.startsWith("Bearer ")) {
-      return new Response(JSON.stringify({ error: "يجب تسجيل الدخول" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const admin = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-    );
-
+    const authHeader = req.headers.get("Authorization") || "";
     const token = authHeader.replace(/^Bearer\s+/i, "");
-    const claims = decodeJwt(token);
-    let userId = (claims?.sub as string) || null;
-    if (!userId) {
-      const { data: userData } = await admin.auth.getUser(token);
-      userId = userData?.user?.id || null;
-    }
-    if (!userId || claims?.role === "anon") {
-      return new Response(JSON.stringify({ error: "يجب تسجيل الدخول" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (!token || token === authHeader) return json({ error: "يجب تسجيل الدخول" }, 401);
 
-    const { data: effOwner } = await admin.rpc("get_effective_owner_id", { _uid: userId });
-    const ownerId = (effOwner as string) || userId;
+    const url = Deno.env.get("SUPABASE_URL")!;
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const userClient = createClient(url, anonKey, { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } });
+    const { data: userData, error: userError } = await admin.auth.getUser(token);
+    const userId = userData.user?.id;
+    if (userError || !userId) return json({ error: "انتهت جلسة الدخول؛ سجل الدخول مرة أخرى" }, 401);
 
     const body = await req.json();
-    const text: string | undefined = body?.text;
-    const image: string | undefined = body?.image;
-    const store_id: string | undefined = body?.store_id;
+    const action = body?.action === "create" ? "create" : "extract";
+    const storeId = cleanText(body?.store_id, 80);
+    if (!/^[0-9a-f-]{36}$/i.test(storeId)) return json({ error: "اختر متجرًا صحيحًا" }, 400);
+    const { data: allowed, error: accessError } = await userClient.rpc("has_store_access", { _store_id: storeId });
+    if (accessError || !allowed) return json({ error: "ليست لديك صلاحية إنشاء طلبات في هذا المتجر" }, 403);
 
-    if (!text?.trim() && !image) {
-      return new Response(JSON.stringify({ error: "Missing text or image" }), {
-        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const { data: store, error: storeError } = await admin.from("stores").select("id,owner_id").eq("id", storeId).maybeSingle();
+    if (storeError || !store) return json({ error: "المتجر غير موجود" }, 404);
 
-    let productQuery = admin
-      .from("products")
-      .select("id, name, price, colors, sizes, product_codes")
-      .eq("owner_id", ownerId)
-      .eq("is_visible", true)
-      .is("deleted_at", null);
-    if (store_id) productQuery = productQuery.eq("store_id", store_id);
+    const { data: productRows, error: productError } = await admin.from("products").select("id,name,price,colors,sizes").eq("owner_id", store.owner_id).eq("store_id", storeId).eq("is_visible", true).is("deleted_at", null).order("name").limit(500);
+    if (productError) return json({ error: "تعذر تحميل منتجات المتجر" }, 500);
+    const catalog = (productRows || []).map((product) => ({ ...product, price: Number(product.price), colors: product.colors || [], sizes: product.sizes || [] })) as Product[];
 
-    const { data: products, error: prodErr } = await productQuery;
-    if (prodErr) {
-      return new Response(JSON.stringify({ error: "تعذر تحميل المنتجات" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const catalog = (products || []) as CatalogProduct[];
-    let fields: Record<string, unknown>;
-    let parseMethod = "template";
-
-    if (text?.trim()) {
-      const parsed = parseOrderText(text, catalog);
-      if (!parsed || parsed.items.length === 0) {
-        return new Response(JSON.stringify({
-          error: "لم يتم التعرف على الطلب من النص",
-          hint: "تأكد أن الصورة واضحة أو أن النص يطابق نموذج واتساب (منتج → سعر+توصيل → هاتف → إجمالي)",
-          ocr_preview: text.slice(0, 400),
-        }), {
-          status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      fields = {
-        items: parsed.items,
-        customer_name: parsed.customer_name,
-        phone: parsed.phone,
-        city: parsed.city,
-        address: parsed.address,
-        shipping_fee: parsed.shipping_fee,
-        total_price: parsed.total_price,
-        template: parsed.template,
-      };
-    } else if (image && getAiConfig().apiKey) {
-      parseMethod = "ai";
-      fields = await extractWithAi(image, catalog);
-    } else {
-      return new Response(JSON.stringify({
-        error: "تعذر قراءة الصورة",
-        hint: "جرّب صورة أوضح، أو فعّل OCR من المتصفح",
-      }), {
-        status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const rawItems: Record<string, unknown>[] = Array.isArray(fields.items) ? fields.items : [];
-    if (rawItems.length === 0) {
-      return new Response(JSON.stringify({ error: "لم يتم العثور على أي منتج" }), {
-        status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const shippingFee = Math.max(0, Number(fields.shipping_fee) || 0);
-    const extractedTotal = Number(fields.total_price) || 0;
-    const matchedItems = matchItems(rawItems, catalog);
-    const productSubtotal = matchedItems.reduce((s, x) => s + x.subtotal, 0);
-    const totalQuantity = matchedItems.reduce((s, x) => s + x.quantity, 0);
-    const head = matchedItems[0];
-
-    let orderPrice = productSubtotal;
-    let shippingIncluded = false;
-    if (extractedTotal > 0 && shippingFee > 0 && Math.abs(extractedTotal - (productSubtotal + shippingFee)) <= 2) {
-      orderPrice = productSubtotal;
-    } else if (extractedTotal > 0 && shippingFee === 0 && extractedTotal > productSubtotal) {
-      orderPrice = extractedTotal;
-      shippingIncluded = true;
-    } else if (extractedTotal > 0 && productSubtotal === 0) {
-      orderPrice = extractedTotal;
-    }
-
-    let matched_zone_id: number | null = null;
-    let matched_area_id: number | null = null;
-    let matched_zone_name: string | null = null;
-    let matched_area_name: string | null = null;
-    const cityStr = String(fields.city || "").trim();
-    const addressStr = String(fields.address || "").trim();
-
-    if (cityStr || addressStr) {
-      try {
-        const matchRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/match-city`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-          },
-          body: JSON.stringify({ city: cityStr, address: addressStr, owner_id: ownerId }),
-        });
-        if (matchRes.ok) {
-          const m = await matchRes.json();
-          matched_zone_id = m.zone_id ?? null;
-          matched_area_id = m.area_id ?? null;
-          matched_zone_name = m.zone_name ?? null;
-          matched_area_name = m.area_name ?? null;
+    if (action === "extract") {
+      const image = typeof body?.image === "string" ? body.image : "";
+      const ocrText = typeof body?.ocr_text === "string" ? body.ocr_text.trim().slice(0, 20_000) : "";
+      if (image && (!image.startsWith("data:image/") || image.length > 4_500_000)) return json({ error: "صيغة الصورة أو حجمها غير صالح" }, 413);
+      let fields: Record<string, unknown> | null = null;
+      let parseMethod: "ai" | "ocr_fallback" = "ai";
+      if (image) {
+        if (!getAiConfig().apiKey) return json({ error: "مفتاح خدمة الذكاء الاصطناعي غير مفعّل", hint: "أضف AI_API_KEY إلى أسرار Supabase" }, 503);
+        try {
+          fields = await extractWithAi(image, catalog);
+        } catch (error) {
+          if (!ocrText) return json({ error: error instanceof Error ? error.message : "تعذر تحليل الصورة بالذكاء الاصطناعي", hint: "سيجرب النظام OCR الاحتياطي تلقائيًا" }, 503);
         }
-      } catch (e) {
-        console.error("match-city failed", e);
+      }
+      if (!fields && ocrText) {
+        const parsed = parseOrderText(ocrText, catalog);
+        if (!parsed) return json({ error: "لم يتم التعرف على بيانات طلب واضحة من الصورة" }, 422);
+        fields = parsed as unknown as Record<string, unknown>;
+        parseMethod = "ocr_fallback";
+      }
+      if (!fields) return json({ error: "أرسل صورة صالحة" }, 400);
+      const review = buildReviewDraft(fields, catalog);
+      return json({ ok: true, mode: "review", ...review, parse_method: parseMethod, catalog });
+    }
+
+    const draft = body?.draft;
+    if (!draft || typeof draft !== "object") return json({ error: "بيانات المراجعة غير مكتملة" }, 400);
+    let cityMatch: Record<string, unknown> = {};
+    const city = cleanText(draft.city, 160);
+    const address = cleanText(draft.address, 500);
+    if (city || address) {
+      try {
+        const matchResponse = await fetch(`${url}/functions/v1/match-city`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` }, body: JSON.stringify({ city, address, owner_id: store.owner_id }) });
+        if (matchResponse.ok) cityMatch = await matchResponse.json();
+      } catch (error) {
+        console.error("image order city match failed", error);
       }
     }
-
-    const { data: inserted, error: iErr } = await admin.from("orders").insert({
-      owner_id: ownerId,
-      store_id: store_id ?? null,
-      customer_name: String(fields.customer_name || "").trim() || "بدون اسم",
-      phone: String(fields.phone || "").replace(/\D/g, ""),
-      address: addressStr || matched_area_name || "",
-      city: cityStr || matched_zone_name || "",
-      product_id: head.product_id,
-      product_name: matchedItems.length > 1
-        ? `${head.product_name} +${matchedItems.length - 1}`
-        : head.product_name,
-      price: orderPrice,
-      quantity: totalQuantity,
-      status: "pending",
-      selected_color: head.selected_color,
-      selected_size: head.selected_size,
-      selected_product_code: null,
-      shipping_included: shippingIncluded,
-      matched_zone_id,
-      matched_area_id,
-      matched_zone_name,
-      matched_area_name,
-    }).select().maybeSingle();
-
-    if (iErr) {
-      return new Response(JSON.stringify({ error: iErr.message }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    const payload = { ...draft, city, address, matched_zone_id: cityMatch.zone_id ?? null, matched_area_id: cityMatch.area_id ?? null, matched_zone_name: cityMatch.zone_name ?? null, matched_area_name: cityMatch.area_name ?? null };
+    const { data: result, error: createError } = await admin.rpc("create_image_order_from_review", { _store_id: storeId, _actor_id: userId, _draft: payload });
+    if (createError) {
+      console.error("create reviewed image order failed", createError.code);
+      const safeMessage = createError.message.includes("image_order_") ? createError.message.replace(/^.*image_order_/, "") : "تعذر إنشاء الطلب؛ راجع الحقول وحاول مرة أخرى";
+      return json({ error: safeMessage }, 422);
     }
-
-    if (inserted?.id) {
-      const rows = matchedItems.map((it) => ({
-        order_id: inserted.id,
-        owner_id: ownerId,
-        store_id: store_id ?? null,
-        product_id: it.product_id,
-        product_name: it.product_name,
-        quantity: it.quantity,
-        price: it.unit_price,
-        selected_color: it.selected_color,
-        selected_size: it.selected_size,
-      }));
-      const { error: itemsErr } = await admin.from("order_items").insert(rows);
-      if (itemsErr) console.error("order_items insert error", itemsErr);
-    }
-
-    const unmatched = matchedItems.filter((it) => !it.matched).map((it) => it.product_name);
-
-    return new Response(JSON.stringify({
-      ok: true,
-      order: inserted,
-      items: matchedItems,
-      extracted: fields,
-      parse_method: parseMethod,
-      shipping_fee: shippingFee || null,
-      unmatched_products: unmatched.length ? unmatched : undefined,
-    }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (e) {
-    console.error(e);
-    return new Response(JSON.stringify({ error: (e as Error).message }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ ok: true, mode: "created", order: result });
+  } catch (error) {
+    console.error("extract-order-from-image failed", error);
+    return json({ error: "حدث خطأ أثناء معالجة الصورة؛ حاول مرة أخرى" }, 500);
   }
 });
