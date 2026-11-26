@@ -54,8 +54,10 @@ async function extractWithAi(image: string, catalog: Product[]) {
     const variants = [...(product.colors || []), ...(product.sizes || [])].join("، ");
     return `- id=${product.id} | ${product.name} | السعر ${product.price}${variants ? ` | المتغيرات: ${variants}` : ""}`;
   }).join("\n");
+  const model = Deno.env.get("AI_VISION_MODEL") || getAiModel("google/gemini-2.5-flash");
   const response = await chatCompletions({
-    model: Deno.env.get("AI_VISION_MODEL") || getAiModel("google/gemini-2.5-flash"),
+    model,
+    ...(model === "gpt-6-luna" || model === "gpt-6-sol" ? { reasoning_effort: "none" } : {}),
     temperature: 0,
     messages: [
       {

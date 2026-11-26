@@ -83,6 +83,7 @@ async function main() {
   const ordersSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'Orders.tsx'), 'utf8');
   const reviewSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'ImageOrderReviewDialog.tsx'), 'utf8');
   assert.match(edgeSource, /type:\s*"image_url"/, 'image must be sent to the vision model');
+  assert.match(edgeSource, /reasoning_effort:\s*"none"/, 'GPT-6 Luna tool calls must disable reasoning in Chat Completions');
   assert.match(edgeSource, /admin\.auth\.getUser\(token\)/, 'the function must verify the user server-side');
   assert.match(edgeSource, /has_store_access/, 'the function must enforce exact store access');
   assert.doesNotMatch(edgeSource, /from\("orders"\)\.insert/, 'the edge function must not create partial orders directly');
