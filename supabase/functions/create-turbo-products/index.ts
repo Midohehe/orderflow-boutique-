@@ -45,8 +45,11 @@ Deno.serve(async req => {
     if (new URL(endpoint).protocol !== 'https:') throw Error('رابط توربو يجب أن يستخدم HTTPS');
     const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint + '|' + settings.email.trim().toLowerCase())));
     const accountKey = Array.from(fingerprint, byte => byte.toString(16).padStart(2, '0')).join('');
+    const pendingReconciliation = previous && ['sending','uncertain'].includes(previous.state)
+      ? { code: previous.code, payload: previous.payload as TurboProductInput }
+      : null;
     const claim = await db.rpc('claim_turbo_product_export', { _product_id: product.id, _store_id: storeId, _variant_key: variant.key,
-      _code: input.code, _account_key: accountKey, _payload: input, _revision: turboRevision(product) });
+      _code: pendingReconciliation?.code || input.code, _account_key: accountKey, _payload: pendingReconciliation?.payload || input, _revision: turboRevision(product) });
     if (claim.error?.code === '23505') throw Error('كود المتغير مستخدم لمنتج آخر في هذا المتجر؛ اختر كودًا مختلفًا');
     if (claim.error) throw claim.error;
     const saved = claim.data;
@@ -80,7 +83,12 @@ Deno.serve(async req => {
         }
         throw Error('الكود موجود لدى توربو؛ راجع ربطه يدويًا أو استخدم كودًا مختلفًا');
       }
-      if (reconcile) return json({ error: 'الإنشاء السابق غير مؤكد ولم يظهر الكود لدى توربو؛ لن نكرر الإنشاء تلقائيًا' }, 409);
+      if (reconcile) {
+        await finish('failed', null, 'تم التحقق من توربو ولم يظهر الكود القديم');
+        return json({ error: expected.code === input.code
+          ? 'تم التأكد أن محاولة الإنشاء السابقة لم تُنشئ المنتج؛ اضغط مرة أخرى لإعادة المحاولة بأمان'
+          : 'تم التأكد أن الكود الطويل القديم لم يُنشأ في توربو؛ اضغط مرة أخرى للإنشاء بالكود القصير الجديد' }, 409);
+      }
       posted = true;
       const created = await gql('mutation($input:ProductInput){saveProduct(input:$input){id code name price weight availableQuantity}}', { input });
       if (created.errors?.length) {
