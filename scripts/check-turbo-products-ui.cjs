@@ -8,6 +8,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/TurboProdu
 const Dialog=context.exports.default, variant=key=>({key,code:key,name:'Product '+key,state:'pending'}),target={storeId:'store',productId:'product',weight:0.5,auto:true};
 const text=tree=>JSON.stringify(tree.toJSON());
 (async()=>{
+ const productsSource=fs.readFileSync('src/pages/Products.tsx','utf8');assert.match(productsSource,/يجب التحقق من توربو أولًا/);assert.match(productsSource,/افتح زر «توربو» للمنتج/);
  let tree,resolveFirst;
  api=async body=>{if(body.action==='prepare')return{enabled:true,variants:[variant('a'),variant('b')],weight:null};assert.equal(body.weight,0.5);if(body.variant_key==='a')return new Promise(resolve=>resolveFirst=resolve);return{error:'شركة غير متاحة'}};
  await act(async()=>{tree=create(React.createElement(Dialog,{target,onClose(){}}))});

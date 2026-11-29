@@ -831,9 +831,15 @@ const Products = () => {
       setDeleteTarget(null);
     } catch (error) {
       console.error("Error deleting product:", error);
+      const databaseMessage = typeof error === "object" && error !== null && "message" in error
+        ? String((error as { message?: unknown }).message || "")
+        : "";
+      const pendingTurboResult = databaseMessage.includes("تحقق من نتيجة توربو");
       toast({
-        title: "خطأ",
-        description: "حدث خطأ أثناء حذف المنتج",
+        title: pendingTurboResult ? "يجب التحقق من توربو أولًا" : "خطأ",
+        description: pendingTurboResult
+          ? "افتح زر «توربو» للمنتج واضغط متابعة للتحقق من المحاولة السابقة، ثم حاول نقله إلى السلة مرة أخرى."
+          : "حدث خطأ أثناء حذف المنتج",
         variant: "destructive",
       });
     } finally {
