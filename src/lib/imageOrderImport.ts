@@ -64,7 +64,9 @@ export async function prepareImageForOrder(file: File): Promise<string> {
       node.onerror = () => reject(new Error("تعذر فتح الصورة"));
       node.src = sourceUrl;
     });
-    const maxSide = 1600;
+    // Messenger screenshots contain small Arabic text; retain enough resolution
+    // for the vision model while keeping the Edge Function payload bounded.
+    const maxSide = 2400;
     const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -72,7 +74,7 @@ export async function prepareImageForOrder(file: File): Promise<string> {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("المتصفح لا يدعم تجهيز الصورة");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
     if (dataUrl.length > 4_500_000) throw new Error("تعذر ضغط الصورة للحجم المسموح؛ جرّب لقطة أصغر");
     return dataUrl;
   } finally {

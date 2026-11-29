@@ -83,6 +83,12 @@ async function main() {
   const ordersSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'Orders.tsx'), 'utf8');
   const reviewSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'ImageOrderReviewDialog.tsx'), 'utf8');
   assert.match(edgeSource, /type:\s*"image_url"/, 'image must be sent to the vision model');
+  assert.match(edgeSource, /detail:\s*"original"/, 'dense Messenger screenshots must retain OCR detail');
+  assert.match(edgeSource, /products_total/, 'product totals must be separated from unit prices');
+  assert.match(edgeSource, /إجمالي المنتجات والكمية/, 'unit prices must be reconciled from the stated total and quantity');
+  assert.match(edgeSource, /تم تحويل للحجوزات/, 'Messenger UI text must be explicitly excluded');
+  assert.match(edgeSource, /الاسم المستخرج يبدو جزءًا من عنوان التوصيل/, 'address text must not be accepted as a customer name');
+  assert.match(edgeSource, /cleanCustomerName/, 'placeholder and incomplete customer names must be rejected');
   assert.match(edgeSource, /reasoning_effort:\s*"none"/, 'GPT-6 Luna tool calls must disable reasoning in Chat Completions');
   assert.match(edgeSource, /admin\.auth\.getUser\(token\)/, 'the function must verify the user server-side');
   assert.match(edgeSource, /has_store_access/, 'the function must enforce exact store access');
