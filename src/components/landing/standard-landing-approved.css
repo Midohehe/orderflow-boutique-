@@ -6,7 +6,9 @@
 .wasla-standard-approved [data-wasla-section="header"] {
   background: #09142f !important;
   color: #ffffff;
-  margin-bottom: 12px !important;
+  margin-bottom: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   display: block !important;
 }
 
@@ -30,6 +32,7 @@
 }
 
 .wasla-standard-approved [data-wasla-part="hero-title"] {
+  margin-bottom: 0 !important;
   font-size: 17px !important;
   font-weight: 600 !important;
   line-height: 1.5 !important;
@@ -51,7 +54,7 @@
 
 .wasla-standard-approved [data-wasla-part="main"] {
   max-width: 1152px !important;
-  padding-block: 24px !important;
+  padding-block: 16px !important;
 }
 
 .wasla-standard-approved [data-wasla-layout="ordered"] [data-wasla-row="content"] {
@@ -62,14 +65,14 @@
   gap: 32px !important;
 }
 
-.wasla-standard-approved [data-wasla-section="images"] > div:first-child {
-  aspect-ratio: 4 / 5 !important;
+.wasla-standard-approved [data-wasla-part="main-image"] {
   border-radius: 24px !important;
+  margin-bottom: 12px !important;
 }
 
 .wasla-standard-approved [data-wasla-part="product-image"] {
   padding: 0px !important;
-  object-fit: cover !important;
+  object-fit: contain !important;
 }
 
 .wasla-standard-approved [data-wasla-section="order"] > div {
@@ -78,8 +81,9 @@
   border-radius: 24px !important;
 }
 
-.wasla-standard-approved [data-wasla-section="order"] button[type="submit"],
-.wasla-standard-approved [data-wasla-section="sticky"] button {
+/* #root outranks the store theme's "#root .bg-primary", which turned these blue. */
+#root .wasla-standard-approved [data-wasla-section="order"] button[type="submit"],
+#root .wasla-standard-approved [data-wasla-section="sticky"] button {
   background: #d97706 !important;
   color: #0f172a !important;
   border-radius: 17px !important;
@@ -91,7 +95,26 @@
 .wasla-standard-approved [data-wasla-section="description"],
 .wasla-standard-approved [data-wasla-section="reviews"],
 .wasla-standard-approved [data-wasla-section="faq"] {
-  margin-top: 48px !important;
+  margin-top: 24px !important;
+}
+
+/* These headings sit directly on the dark page background. */
+.wasla-standard-approved [data-wasla-section="reviews"] h2,
+.wasla-standard-approved [data-wasla-section="faq"] h2 {
+  color: #ffffff !important;
+}
+
+/* Emoji pasted from social posts arrive as 16px images: keep them inside the line. */
+.wasla-standard-approved [data-wasla-section="description"] img[width="16"],
+.wasla-standard-approved [data-wasla-section="description"] img[width="18"],
+.wasla-standard-approved [data-wasla-section="description"] img[width="20"] {
+  display: inline-block !important;
+  width: 1.15em !important;
+  height: 1.15em !important;
+  margin: 0 2px !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  vertical-align: -0.2em;
 }
 
 .wasla-standard-approved [data-wasla-section="description"] {
@@ -109,6 +132,44 @@
 
 .wasla-standard-approved [data-wasla-section="sticky"] {
   display: block !important;
+}
+
+/* Desktop: picture beside the title and checkout instead of one long column. */
+@media (min-width: 1024px) {
+  .wasla-standard-approved [data-wasla-layout="ordered"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 32px;
+    max-width: 1152px;
+    margin-inline: auto;
+    padding: 24px 24px 0;
+  }
+
+  .wasla-standard-approved [data-wasla-layout="ordered"] > [data-wasla-part="main"] {
+    padding: 0 !important;
+  }
+
+  .wasla-standard-approved [data-wasla-layout="ordered"] > :nth-child(1) {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .wasla-standard-approved [data-wasla-layout="ordered"] > [data-wasla-section="hero"] {
+    grid-column: 2;
+    grid-row: 1;
+    border-radius: 24px;
+    margin-bottom: 16px;
+  }
+
+  .wasla-standard-approved [data-wasla-layout="ordered"] > :nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .wasla-standard-approved [data-wasla-layout="ordered"] > [data-wasla-row="content"] {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (min-width: 640px) {

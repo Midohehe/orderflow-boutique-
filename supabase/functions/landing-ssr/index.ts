@@ -17,6 +17,7 @@ import {
   wrapLandingCdnUrl,
 } from "../_shared/landing-image-url.ts";
 import { parseThemeTokens, themeTokensToSsrCssFromTokens } from "../_shared/theme-ssr.ts";
+import { getImageSize, heroFrameRatio, type HeroSize } from "../_shared/landing-hero-frame.ts";
 import { hasApprovedStandardDesign, renderApprovedStandardLanding } from "../_shared/approved-standard-landing.ts";
 
 const corsHeaders: Record<string, string> = {
@@ -78,22 +79,22 @@ function absolutizeAssets(html: string): string {
   return html;
 }
 
+/** Placed before every other file in <head>, so the main picture is requested first. */
+function heroPreloadTag(img: string, publicHost: string): string {
+  const href = img ? landingHeroPreloadHref(img, publicHost) : "";
+  if (!href) return "";
+  const srcSet = landingHeroSrcSet(img, publicHost);
+  return `<link rel="preload" as="image" href="${escapeHtml(href)}" ${
+    srcSet ? `imagesrcset="${escapeHtml(srcSet)}" imagesizes="${escapeHtml(LANDING_HERO_SIZES)}" ` : ""
+  }fetchpriority="high" />`;
+}
+
 function buildHead(product: any, currency: string, pageUrl: string, platformName: string, publicHost: string): string {
   const title = escapeHtml(`${product.name} | ${platformName}`);
   const desc = escapeHtml(stripTags(product.description || product.name).slice(0, 160));
   const img = product.images?.[0] || "";
   const price = product.price;
-  const lcpImg = img ? landingHeroPreloadHref(img, publicHost) : "";
-  const lcpSrcSet = img ? landingHeroSrcSet(img, publicHost) : "";
   const ogImg = img ? wrapLandingCdnUrl(img, publicHost) : "";
-
-  const preloadImg = lcpImg
-    ? `<link rel="preload" as="image" href="${escapeHtml(lcpImg)}" ${
-        lcpSrcSet
-          ? `imagesrcset="${escapeHtml(lcpSrcSet)}" imagesizes="${escapeHtml(LANDING_HERO_SIZES)}" `
-          : ""
-      }fetchpriority="high" />`
-    : "";
 
   const productJsonLd = JSON.stringify({
     "@context": "https://schema.org/",
@@ -127,7 +128,6 @@ ${ogImg ? `<meta property="og:image" content="${escapeHtml(ogImg)}" />` : ""}
 <meta name="twitter:title" content="${title}" />
 <meta name="twitter:description" content="${desc}" />
 ${ogImg ? `<meta name="twitter:image" content="${escapeHtml(ogImg)}" />` : ""}
-${preloadImg}
 <script type="application/ld+json">${productJsonLd.replace(/</g, "\\u003c")}</script>
 `;
 }
@@ -167,6 +167,7 @@ function buildAboveFold(
   publicHost?: string,
   approvedDesign = false,
   header?: unknown,
+  heroSize?: HeroSize | null,
 ): string {
   const name = puckHero?.title || product.name;
   const img = puckHero?.image || product.images?.[0] || "";
@@ -227,7 +228,12 @@ function buildAboveFold(
   </div>`;
 
   if (approvedDesign) {
-    return renderApprovedStandardLanding({ heroBlock, imageBlock, formCard, header });
+    return renderApprovedStandardLanding({
+      heroBlock, imageBlock, formCard, header,
+      imageRatio: heroFrameRatio(heroSize),
+      imageCount: Array.isArray(product.images) ? product.images.length : 0,
+      showQuantity: product.show_quantity !== false,
+    });
   }
 
   const formOnTop = !!product.order_form_on_top;
@@ -268,6 +274,7 @@ function buildSeedJson(input: {
   strictStock: boolean;
   puckData: unknown;
   orderFormPresetId?: string | null;
+  heroSize?: HeroSize | null;
 }): string {
   const p = input.product || {};
   const sc = p.size_chart;
@@ -287,6 +294,7 @@ function buildSeedJson(input: {
     platformName: input.platformName || "",
     strictStock: !!input.strictStock,
     puckData: input.puckData ?? null,
+    heroSize: input.heroSize ?? null,
     product: {
       id: p.id,
       owner_id: p.owner_id ?? input.ownerId,
@@ -636,7 +644,7 @@ Deno.serve(async (req) => {
     const productStoreId = (product as { store_id?: string }).store_id ?? null;
     const orderFormPresetId =
       (landing as { order_form_preset_id?: string | null } | null)?.order_form_preset_id ?? null;
-    const [storeExtras, platformName, formConfig, deliveryPrices, pixelSettings, strictStock, header, shellHtml] =
+    const [storeExtras, platformName, formConfig, deliveryPrices, pixelSettings, strictStock, header, shellHtml, heroSize] =
       await Promise.all([
         getStoreExtras(product.owner_id, productStoreId),
         getPlatformName(),
@@ -646,6 +654,7 @@ Deno.serve(async (req) => {
         getStockPolicy(product.owner_id),
         getHeaderSettings(product.owner_id, productStoreId),
         getShell(),
+        getImageSize(product.images?.[0] || "", new URL(SUPABASE_URL).origin),
       ]);
     const formFields = formConfig.fields;
     storeExtras.button_text = formConfig.button_text || storeExtras.button_text;
@@ -662,7 +671,7 @@ Deno.serve(async (req) => {
     const headInjection = buildHead(product, effectiveStore.currency_code, pageUrl, platformName, publicHost) + `<style id="ssr-theme">${themeCss}</style>`;
     const bodyInjection = puckHasRenderableContent(puckData)
       ? renderPuckToHtml(puckData)
-      : buildAboveFold(product, currency, storeExtras.button_text, formFields as any[], puckHero, publicHost, hasApprovedStandardDesign(shell), header);
+      : buildAboveFold(product, currency, storeExtras.button_text, formFields as any[], puckHero, publicHost, hasApprovedStandardDesign(shell), header, heroSize);
 
     // Data seed: lets the client render the COMPLETE page (incl. order form) on
     // its first paint, with no extra round-trips — so visitors see a single fast
@@ -687,11 +696,24 @@ Deno.serve(async (req) => {
       strictStock,
       puckData,
       orderFormPresetId,
+      heroSize,
     });
 
     let html = shell.replace(/<title>[\s\S]*?<\/title>/i, "");
     // Strip any static OG tags from the shell so ours win for crawlers.
     html = html.replace(/<meta\s+(?:property|name)="(?:og:[^"]+|twitter:[^"]+|description)"[^>]*>\s*/gi, "");
+    html = html.replace(/<head[^>]*>\s*<meta charset="[^"]*"\s*\/?>/i,
+      (head) => `${head}\n${heroPreloadTag(product.images?.[0] || "", publicHost)}`);
+    // The approved shell carries its own critical CSS, so the app stylesheet must not
+    // hold back the first paint. The frontend declares that it waits for the file.
+    if (!puckHasRenderableContent(puckData) && hasApprovedStandardDesign(shell) &&
+      html.includes('name="wasla-async-css" content="v1"')) {
+      html = html.replace(
+        /<link rel="stylesheet"([^>]*?) href="(\/assets\/[^"]+\.css)"\s*\/?>/,
+        (_m, attrs, href) =>
+          `<link rel="preload" as="style"${attrs} href="${href}"><link rel="stylesheet"${attrs} href="${href}" media="print" onload="this.media='all'" data-landing-css><noscript><link rel="stylesheet" href="${href}"></noscript>`,
+      );
+    }
     html = html.replace("</head>", `${headInjection}\n</head>`);
     html = html.replace(
       /<div id="root">\s*<\/div>/,

@@ -1,7 +1,44 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { VitePWA } from "vite-plugin-pwa";
+
+/**
+ * The product page is a lazy route, so the browser only discovers its files after
+ * the entry has run. Announce them in landing.html, for /p/ addresses only.
+ */
+function preloadLandingRoute(): Plugin {
+  return {
+    name: "wasla-preload-landing-route",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { bundle, filename }) {
+        if (!bundle || !filename.endsWith("landing.html")) return;
+        const chunks = Object.values(bundle).filter((item) => item.type === "chunk");
+        const page = chunks.find((c) => c.facadeModuleId?.replace(/\\/g, "/").endsWith("/src/pages/LandingPage.tsx"));
+        if (!page) throw new Error("LandingPage chunk not found for landing.html preload");
+        const scripts = new Set<string>();
+        const styles = new Set<string>();
+        const visit = (name: string) => {
+          const chunk = chunks.find((c) => c.fileName === name);
+          if (!chunk || scripts.has(name)) return;
+          scripts.add(name);
+          chunk.viteMetadata?.importedCss.forEach((css) => styles.add(css));
+          chunk.imports.forEach(visit);
+        };
+        visit(page.fileName);
+        const missing = (name: string) => !html.includes(name);
+        const list = JSON.stringify([[...scripts].filter(missing), [...styles].filter(missing)]);
+        return [{
+          tag: "script",
+          injectTo: "head",
+          children: `if(location.pathname.indexOf("/p/")===0)${list}.forEach(function(files,css){files.forEach(function(f){var l=document.createElement("link");l.rel=css?"preload":"modulepreload";if(css)l.as="style";l.crossOrigin="";l.fetchPriority="low";l.href="/"+f;document.head.appendChild(l)})})`,
+        }];
+      },
+    },
+  };
+}
 
 // https://vitejs.dev/config/
 export default defineConfig(() => ({
@@ -11,6 +48,7 @@ export default defineConfig(() => ({
   },
   plugins: [
     react(),
+    preloadLandingRoute(),
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: false,
@@ -97,6 +135,12 @@ export default defineConfig(() => ({
         landing: path.resolve(__dirname, "landing.html"),
       },
       output: {
+        // Ad blockers match names such as "facebook-<hash>.js"; losing one icon file
+        // stops the whole page, so single-icon chunks get a neutral name.
+        chunkFileNames: (chunk) =>
+          /node_modules[\\/]lucide-react/.test(chunk.facadeModuleId ?? chunk.moduleIds[0] ?? "")
+            ? "assets/icon-[hash].js"
+            : "assets/[name]-[hash].js",
         manualChunks(id) {
           if (
             id.includes("node_modules/react-dom") ||

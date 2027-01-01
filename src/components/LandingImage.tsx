@@ -1,14 +1,15 @@
 import { optimizeLandingImageUrl } from "@/lib/landingImageUrl";
 
-type LandingImageProps = {
+type LandingImageProps = Omit<
+  React.ImgHTMLAttributes<HTMLImageElement>,
+  "src" | "srcSet" | "sizes" | "loading" | "decoding"
+> & {
   src: string;
   alt: string;
   width: number;
   height: number;
   /** LCP hero — eager load + fetchPriority high */
   priority?: boolean;
-  className?: string;
-  onClick?: React.MouseEventHandler<HTMLImageElement>;
 };
 
 export function LandingImage({
@@ -17,15 +18,13 @@ export function LandingImage({
   width,
   height,
   priority = false,
-  className,
-  onClick,
+  ...rest
 }: LandingImageProps) {
   const imgProps = {
+    ...rest,
     alt,
     width,
     height,
-    className,
-    onClick,
     loading: (priority ? "eager" : "lazy") as "eager" | "lazy",
     decoding: "async" as const,
     ...(priority ? { fetchPriority: "high" as const } : {}),

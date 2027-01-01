@@ -10,9 +10,9 @@ export const APPROVED_LANDING_SECTION_ORDER = [
 export const APPROVED_LANDING_DESIGN = {
   pageBg: "#07375f",
   maxWidth: 1152,
-  mainPadding: 24,
+  mainPadding: 16,
   gridGap: 32,
-  sectionGap: 48,
+  sectionGap: 24,
   radius: 24,
   headerSize: 14,
   headerDesktop: 18,
@@ -34,8 +34,9 @@ export const APPROVED_LANDING_DESIGN = {
   guaranteeBadge: false,
   animations: true,
   imagePadding: 0,
-  imageRatio: "4 / 5",
-  imageFit: "cover",
+  /** The frame follows the picture, see landingHeroFrame.ts. */
+  imageRatio: "natural",
+  imageFit: "contain",
   bestsellerBadge: false,
   formBg: "#ffffff",
   formPadding: 16,

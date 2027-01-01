@@ -15,10 +15,27 @@ const queryClient = new QueryClient({
   },
 });
 
-createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={queryClient}>
-    <BrowserRouter>
-      <PublicRoutes />
-    </BrowserRouter>
-  </QueryClientProvider>,
-);
+/**
+ * Edge-rendered pages load this stylesheet without blocking the first paint
+ * (media="print" until loaded). React must not replace the shell before it applies.
+ */
+function whenStylesReady(): Promise<void> {
+  const link = document.querySelector<HTMLLinkElement>("link[data-landing-css]");
+  if (!link || link.media !== "print") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => resolve();
+    link.addEventListener("load", done, { once: true });
+    link.addEventListener("error", done, { once: true });
+    window.setTimeout(done, 10_000);
+  });
+}
+
+void whenStylesReady().then(() => {
+  createRoot(document.getElementById("root")!).render(
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <PublicRoutes />
+      </BrowserRouter>
+    </QueryClientProvider>,
+  );
+});

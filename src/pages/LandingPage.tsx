@@ -55,7 +55,8 @@ import {
   type OfferMatchContext,
 } from "@/lib/offers/runtime";
 import { LandingImage } from "@/components/LandingImage";
-import { landingHeroPreloadHref } from "@/lib/landingImageUrl";
+import { landingHeroPreloadHref, wrapLandingCdnUrl } from "@/lib/landingImageUrl";
+import { heroFrameRatio, type HeroSize } from "@/lib/landingHeroFrame";
 import { hasLandingSsrShell, dismissLandingSsrShell } from "@/lib/landingSsrDetect";
 import { deferMarketingPixels } from "@/lib/deferMarketingPixels";
 import {
@@ -166,6 +167,12 @@ function ensureFormFieldKeys(
   return changed ? next : prev;
 }
 
+function pieceCountLabel(count: number): string {
+  if (count === 1) return "قطعة واحدة";
+  if (count === 2) return "قطعتان";
+  return count <= 10 ? `${count} قطع` : `${count} قطعة`;
+}
+
 const LandingOrderFormFields = memo(function LandingOrderFormFields({
   fields,
   values,
@@ -219,7 +226,7 @@ const LandingOrderFormFields = memo(function LandingOrderFormFields({
                   value={values[field.field_key] || ""}
                   onChange={(e) => onChange(field.field_key, e.target.value)}
                   required={field.required}
-                  className="flex h-12 w-full appearance-none rounded-md border border-slate-200 bg-white px-3 py-2 text-base shadow-sm focus:shadow-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 pr-10"
+                  className="flex h-12 w-full appearance-none rounded-md border border-slate-200 bg-white px-3 py-2 text-base shadow-sm focus:shadow-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 pl-10"
                   dir="rtl"
                 >
                   <option value="" disabled>
@@ -246,7 +253,7 @@ const LandingOrderFormFields = memo(function LandingOrderFormFields({
               autoComplete={autocompleteForField(field)}
               dir={field.field_type === "phone" ? "ltr" : "rtl"}
               required={field.required}
-              className="text-base h-12 shadow-sm focus:shadow-md focus-visible:border-amber-500 focus-visible:ring-amber-500/30"
+              className="text-base h-12 text-right shadow-sm focus:shadow-md focus-visible:border-amber-500 focus-visible:ring-amber-500/30"
             />
           )}
         </div>
@@ -349,6 +356,8 @@ interface LandingSsrSeed {
   formFields: FormField[];
   deliveryPrices?: StoreDeliveryPrice[];
   sizeChart: SizeChartData | null;
+  /** Pixel size of the first image, when the edge could read it. */
+  heroSize?: HeroSize | null;
   // v2 seed: read data embedded so the client makes ZERO read queries.
   pixelSettings?: PixelSettings | null;
   header?: HeaderSettings | null;
@@ -406,6 +415,10 @@ const LandingPage = () => {
   const ssrBootRef = useRef(hasLandingSsrShell());
   const [loading, setLoading] = useState(!ssrSeed);
   const [selectedImage, setSelectedImage] = useState(0);
+  // The first image sets the frame, so switching thumbnails never moves the page.
+  const [heroSize, setHeroSize] = useState<HeroSize | null>(ssrSeed?.heroSize ?? null);
+  const [orderFormEl, setOrderFormEl] = useState<HTMLFormElement | null>(null);
+  const [orderFormInView, setOrderFormInView] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showSizeChart, setShowSizeChart] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
@@ -495,6 +508,20 @@ const LandingPage = () => {
   const [puckData, setPuckData] = useState<any>(ssrSeed?.puckData ?? null);
   const [puckLoading, setPuckLoading] = useState(false);
   
+  // The floating button only leads to the form; over the form it just hides fields.
+  useEffect(() => {
+    if (!orderFormEl || typeof IntersectionObserver === "undefined") {
+      setOrderFormInView(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setOrderFormInView(entries[entries.length - 1].isIntersecting),
+      { rootMargin: "-10% 0px -30% 0px" },
+    );
+    observer.observe(orderFormEl);
+    return () => observer.disconnect();
+  }, [orderFormEl]);
+
   // Force light mode — landing pages should always look the same regardless of dashboard theme
   useEffect(() => {
     const root = document.documentElement;
@@ -1494,7 +1521,9 @@ const LandingPage = () => {
       // (aspect-ratio) and avoid layout shift; CSS below makes them responsive.
       html = html
         .replace(/<img\b(?![^>]*\bloading=)/gi, '<img loading="lazy" decoding="async"')
-        .replace(/<iframe\b(?![^>]*\bloading=)/gi, '<iframe loading="lazy"');
+        .replace(/<iframe\b(?![^>]*\bloading=)/gi, '<iframe loading="lazy"')
+        // Serve stored pictures from the edge cache like the main image.
+        .replace(/(<img\b[^>]*?\bsrc=")(https:\/\/[^"&]+)"/gi, (_m, head, src) => `${head}${wrapLandingCdnUrl(src)}"`);
       // Neutralize pasted HTML from other sites that uses fixed widths,
       // floats, absolute positioning, or huge margins that overflow mobile.
       html = html
@@ -2226,8 +2255,8 @@ const LandingPage = () => {
   // placeholder and the hydrated content never coexist on screen — preventing
   // the brief "duplicated image/price" flash on slower mobile devices.
   useLayoutEffect(() => {
-    if (!loading) dismissLandingSsrShell();
-  }, [loading]);
+    if (!loading || currencyError) dismissLandingSsrShell();
+  }, [loading, currencyError]);
 
   const getFieldIcon = (fieldType: string) => {
     switch (fieldType) {
@@ -2313,7 +2342,11 @@ const LandingPage = () => {
   );
   const productImagesSlot = (
     <>
-      <figure className="aspect-[4/5] sm:aspect-square rounded-2xl sm:rounded-3xl overflow-hidden bg-white shadow-[0_15px_40px_-15px_rgba(0,0,0,0.12)] mb-4 relative border border-slate-100 group gpu">
+      <figure
+        data-wasla-part="main-image"
+        style={puckHasContent ? undefined : { aspectRatio: String(heroFrameRatio(heroSize)) }}
+        className="aspect-[4/5] sm:aspect-square rounded-2xl sm:rounded-3xl overflow-hidden bg-white shadow-[0_15px_40px_-15px_rgba(0,0,0,0.12)] mb-4 relative border border-slate-100 group gpu"
+      >
         <span data-wasla-part="bestseller-badge" className="absolute top-3 right-3 z-10 bg-[#0f172a]/80 backdrop-blur-md text-amber-400 text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-full border border-amber-500/20">
           ⭐ الأكثر مبيعاً في ليبيا
         </span>
@@ -2331,6 +2364,12 @@ const LandingPage = () => {
               width={800}
               height={800}
               priority
+              onLoad={(event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget;
+                if (selectedImage === 0 && !heroSize && naturalWidth && naturalHeight) {
+                  setHeroSize([naturalWidth, naturalHeight]);
+                }
+              }}
               className="w-full h-full object-contain p-4 transition-transform duration-500 group-hover:scale-105"
             />
             <span className="absolute bottom-3 left-3 bg-[#0f172a]/70 backdrop-blur-md text-white p-2.5 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-300 border border-white/10">
@@ -2343,13 +2382,15 @@ const LandingPage = () => {
       </figure>
 
       {product.images && product.images.length > 1 && (
-        <ul className="flex gap-2.5 sm:gap-4 justify-center flex-wrap list-none p-0 m-0">
+        <ul className="flex gap-2 sm:gap-3 justify-center list-none p-1 m-0">
           {product.images.map((image, index) => (
-            <li key={index}>
+            <li key={index} className="min-w-0 flex-1 max-w-16 sm:max-w-20">
               <button
                 type="button"
                 onClick={() => setSelectedImage(index)}
-                className={`w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border-2 bg-white transition-all duration-300 transform active:scale-95 ${
+                aria-label={`عرض الصورة ${index + 1}`}
+                aria-pressed={selectedImage === index}
+                className={`block w-full aspect-square rounded-xl overflow-hidden border-2 bg-white transition-all duration-300 transform active:scale-95 ${
                   selectedImage === index
                     ? "border-amber-500 ring-4 ring-amber-500/15 shadow-md scale-105"
                     : "border-slate-200/80 hover:border-slate-300 shadow-sm"
@@ -2360,7 +2401,7 @@ const LandingPage = () => {
                   alt=""
                   width={80}
                   height={80}
-                  className="w-full h-full object-contain p-1"
+                  className="w-full h-full object-cover"
                 />
               </button>
             </li>
@@ -2416,21 +2457,21 @@ const LandingPage = () => {
                 <div className="mt-6 grid grid-cols-3 gap-2 sm:gap-3 text-xs">
                   <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-slate-50 border border-slate-100/80 shadow-sm transition-all hover:shadow-md hover:bg-white">
                     <span className="text-xl">💵</span>
-                    <span className="font-bold text-slate-800 leading-none">معاينة قبل الدفع</span>
+                    <span className="font-bold text-slate-800 leading-snug text-center">معاينة قبل الدفع</span>
                   </div>
                   <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-slate-50 border border-slate-100/80 shadow-sm transition-all hover:shadow-md hover:bg-white">
                     <span className="text-xl">🚚</span>
-                    <span className="font-bold text-slate-800 leading-none">شحن آمن وفوري</span>
+                    <span className="font-bold text-slate-800 leading-snug text-center">شحن آمن وفوري</span>
                   </div>
                   <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-slate-50 border border-slate-100/80 shadow-sm transition-all hover:shadow-md hover:bg-white">
                     <span className="text-xl">🔄</span>
-                    <span className="font-bold text-slate-800 leading-none">استبدال مرن</span>
+                    <span className="font-bold text-slate-800 leading-snug text-center">استبدال مرن</span>
                   </div>
                 </div>
               </div>
 
               {/* فورم الطلب */}
-              <form id="order-form" onSubmit={handleSubmitOrder} className="space-y-5">
+              <form id="order-form" ref={setOrderFormEl} onSubmit={handleSubmitOrder} className="space-y-5 scroll-mt-4">
                 {/* 1) الكمية */}
                 {product.show_quantity !== false && (
                   <div className="space-y-2">
@@ -2438,6 +2479,7 @@ const LandingPage = () => {
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
+                        aria-label="إنقاص الكمية"
                         onClick={() => {
                           const newQty = Math.max(1, quantity - 1);
                           setQuantity(newQty);
@@ -2451,6 +2493,7 @@ const LandingPage = () => {
                       <span className="text-2xl font-black min-w-[50px] text-center text-slate-900">{quantity}</span>
                       <button
                         type="button"
+                        aria-label="زيادة الكمية"
                         onClick={() => {
                           const newQty = quantity + 1;
                           setQuantity(newQty);
@@ -2524,7 +2567,7 @@ const LandingPage = () => {
                               <div
                                 className={`text-[11px] font-semibold ${selected ? "text-slate-900/80" : "text-slate-500"}`}
                               >
-                                {offer.quantity} قطع تليق بك
+                                {pieceCountLabel(Number(offer.quantity) || 1)}
                               </div>
                             </div>
                             <div
@@ -2617,11 +2660,11 @@ const LandingPage = () => {
                                   newVariants[index] = { ...newVariants[index], color };
                                   setItemVariants(newVariants);
                                 }}
-                                className={variantButtonClass(item.color === color, outOfStock) + (product.color_images?.[color] ? " w-24 flex flex-col items-center gap-1.5 !p-1.5" : "")}
+                                className={variantButtonClass(item.color === color, outOfStock) + (product.color_images?.[color] ? " w-[calc((100%-1rem)/3)] max-w-32 flex flex-col items-center gap-1.5 !p-1.5" : "")}
                               >
                                 {product.color_images?.[color] && (
-                                  <img src={product.color_images[color]} alt="" width={80} height={80}
-                                    className="h-20 w-20 rounded-lg object-cover" loading="lazy"
+                                  <img src={wrapLandingCdnUrl(product.color_images[color])} alt="" width={80} height={80}
+                                    className="w-full aspect-square rounded-lg object-cover" loading="lazy"
                                     onError={(event) => { event.currentTarget.style.display = "none"; }} />
                                 )}
                                 <span className="break-words max-w-full">{color}</span>
@@ -2665,7 +2708,7 @@ const LandingPage = () => {
                                   newVariants[index] = { ...newVariants[index], size };
                                   setItemVariants(newVariants);
                                 }}
-                                className={variantButtonClass(item.size === size, outOfStock)}
+                                className={variantButtonClass(item.size === size, outOfStock) + " min-w-12 min-h-11"}
                               >
                                 {size}
                                 {outOfStock && (
@@ -2710,7 +2753,7 @@ const LandingPage = () => {
                       </span>
                     </div>
                   )}
-                  <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2.5 text-base font-bold text-primary">
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2.5 text-base font-bold text-slate-900">
                     <span>الإجمالي</span>
                     <span className="tabular-nums">
                       {orderTotalDisplay.toFixed(2)} {storeSettings.currency_symbol}
@@ -3059,7 +3102,11 @@ const LandingPage = () => {
       )}
 
       {/* الزر السفلي العائم لسرعة التنقل والحجز (Sticky CTA) مع لمسات وتأثير زجاج بلوري فخم */}
-      <div data-wasla-section="sticky" className="fixed bottom-0 inset-x-0 z-40 bg-white/80 backdrop-blur-lg border-t border-slate-100/80 px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.05)]">
+      <div
+        data-wasla-section="sticky"
+        data-hidden={orderFormInView || undefined}
+        className="transition-[transform,visibility] duration-300 data-[hidden]:translate-y-full data-[hidden]:invisible fixed bottom-0 inset-x-0 z-40 bg-white/80 backdrop-blur-lg border-t border-slate-100/80 px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.05)]"
+      >
         <div className="flex items-center gap-4 max-w-md mx-auto">
           <div className="flex flex-col shrink-0">
             <span className="text-xs text-slate-500">إجمالي الطلب</span>
@@ -3072,7 +3119,7 @@ const LandingPage = () => {
             onClick={() => {
               const el = document.getElementById("order-form");
               if (el) {
-                el.scrollIntoView({ behavior: "smooth", block: "center" });
+                el.scrollIntoView({ behavior: "smooth", block: "start" });
                 const firstInput = el.querySelector<HTMLInputElement>("input, textarea");
                 setTimeout(() => firstInput?.focus({ preventScroll: true }), 500);
               }

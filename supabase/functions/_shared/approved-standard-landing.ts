@@ -33,7 +33,12 @@ export function renderApprovedStandardLanding(input: {
   imageBlock: string;
   formCard: string;
   header?: unknown;
+  imageRatio?: number;
+  imageCount?: number;
+  showQuantity?: boolean;
 }): string {
+  const ratio = Number(input.imageRatio) || 1;
+  const thumbs = Math.max(0, Number(input.imageCount) || 0);
   const hero = input.heroBlock
     .replace("<section ", '<section data-wasla-section="hero" ')
     .replace("<h1 ", '<h1 data-wasla-part="hero-title" ')
@@ -42,30 +47,44 @@ export function renderApprovedStandardLanding(input: {
   const image = input.imageBlock
     .replace("<figure ", '<figure data-wasla-part="main-image" ')
     .replace("<span ", '<span data-wasla-part="bestseller-badge" ')
-    .replace("<img ", '<img data-wasla-part="product-image" ');
-  const form = input.formCard.replace('<div style="width:100%;background:linear-gradient', '<div data-wasla-part="order-cta" style="width:100%;background:linear-gradient');
+    .replace("<img ", '<img data-wasla-part="product-image" ') +
+    (thumbs > 1 ? `<div data-wasla-part="thumbs">${"<i></i>".repeat(thumbs)}</div>` : "");
+  const quantity = input.showQuantity
+    ? '<div data-wasla-part="quantity"><b>تعديل كمية طلبك</b><div><i>-</i><span>1</span><i>+</i></div></div>\n      '
+    : "";
+  const form = input.formCard.replace('<div>\n      <div style="margin-bottom:16px">', `<div>\n      ${quantity}<div style="margin-bottom:16px">`).replace('<div style="width:100%;background:linear-gradient', '<div data-wasla-part="order-cta" style="width:100%;background:linear-gradient');
 
   return `
 <style id="wasla-standard-approved-critical">
 .wasla-standard-approved[data-wasla-page="standard"]{font-family:Cairo,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;direction:rtl;background:#07375f!important;min-height:100vh;color:#0f172a;line-height:1.5}
-.wasla-standard-approved [data-wasla-section="header"]{background:#09142f!important;color:#fff;margin-bottom:12px!important;border-bottom:1px solid #e2e8f0;border-radius:8px;overflow:hidden}
+.wasla-standard-approved,.wasla-standard-approved *{box-sizing:border-box}
+.wasla-standard-approved img{display:block;max-width:100%}
+.wasla-standard-approved [data-wasla-section="header"]{background:#09142f!important;color:#fff;margin-bottom:0!important;border:0!important;border-radius:0!important;overflow:hidden}
 .wasla-standard-approved [data-wasla-part="brand-row"]{max-width:1400px;margin:0 auto;padding:3px 16px!important;min-height:0!important;display:flex;justify-content:center;align-items:center}
 .wasla-standard-approved [data-wasla-part="brand-content"]{display:flex;align-items:center;gap:10px;min-width:0;max-width:100%}
 .wasla-standard-approved [data-wasla-part="brand-copy"]{min-width:0;text-align:center}
 .wasla-standard-approved [data-wasla-part="store-name"]{margin:0;font-size:14px!important;font-weight:600!important;line-height:1.6!important;color:#fff!important;overflow-wrap:break-word}
 .wasla-standard-approved [data-wasla-part="store-logo"]{width:32px;height:32px;flex-shrink:0;border-radius:999px;object-fit:cover;border:2px solid rgba(245,158,11,.3)}
 .wasla-standard-approved [data-wasla-part="store-tagline"]{margin:4px 0 0;font-size:12px;color:#94a3b8}
-.wasla-standard-approved [data-wasla-part="main"]{width:100%;max-width:1152px!important;margin:0 auto;padding:24px 12px!important;box-sizing:border-box}
+.wasla-standard-approved [data-wasla-part="main"]{width:100%;max-width:1152px!important;margin:0 auto;padding:16px 12px!important}
 .wasla-standard-approved [data-wasla-section="images"]{width:100%;max-width:640px;margin:0 auto}
-.wasla-standard-approved [data-wasla-part="main-image"]{aspect-ratio:4 / 5!important;border-radius:24px!important}
-.wasla-standard-approved [data-wasla-part="product-image"]{padding:0px!important;object-fit:cover!important}
+.wasla-standard-approved [data-wasla-part="main-image"]{aspect-ratio:${ratio}!important;border:0!important;border-radius:24px!important;margin-bottom:12px!important}
+.wasla-standard-approved [data-wasla-part="product-image"]{padding:0px!important;object-fit:contain!important}
+.wasla-standard-approved [data-wasla-part="thumbs"]{display:flex;gap:8px;justify-content:center;padding:4px}
+.wasla-standard-approved [data-wasla-part="thumbs"] i{flex:1 1 0;min-width:0;max-width:64px;aspect-ratio:1;border-radius:12px;border:2px solid rgba(226,232,240,.8);background:#fff}
+.wasla-standard-approved [data-wasla-part="quantity"]{margin-bottom:20px;color:#1e293b}
+.wasla-standard-approved [data-wasla-part="quantity"] b{display:block;font-size:14px;line-height:20px;margin-bottom:8px}
+.wasla-standard-approved [data-wasla-part="quantity"]>div{display:flex;align-items:center;gap:12px}
+.wasla-standard-approved [data-wasla-part="quantity"] i{width:48px;height:48px;border:1px solid #e2e8f0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:20px;font-weight:700}
+.wasla-standard-approved [data-wasla-part="quantity"] span{min-width:50px;text-align:center;font-size:24px;font-weight:800;color:#0f172a}
 .wasla-standard-approved [data-wasla-section="hero"]{background:#09142f!important;color:#fff!important;padding-block:16px!important}
-.wasla-standard-approved [data-wasla-part="hero-title"]{font-size:17px!important;font-weight:600!important;line-height:1.5!important;color:#fff!important;background:none!important}
+.wasla-standard-approved [data-wasla-part="hero-title"]{margin:0!important;font-size:17px!important;font-weight:600!important;line-height:1.5!important;color:#fff!important;background:none!important}
 .wasla-standard-approved [data-wasla-part="offer-badge"],.wasla-standard-approved [data-wasla-part="guarantee-badge"],.wasla-standard-approved [data-wasla-part="bestseller-badge"]{display:none!important}
 .wasla-standard-approved [data-wasla-section="order"]{width:100%;max-width:720px;margin:0 auto}
 .wasla-standard-approved [data-wasla-section="order"]>div{background:#fff!important;padding:16px!important;border-radius:24px!important}
 .wasla-standard-approved [data-wasla-part="order-cta"]{background:#d97706!important;color:#0f172a!important;border-radius:17px!important;min-height:52px!important;padding-block:12px!important;box-shadow:none!important}
-@media(min-width:640px){.wasla-standard-approved [data-wasla-part="main"]{padding-inline:24px!important}.wasla-standard-approved [data-wasla-part="brand-row"]{justify-content:flex-start}.wasla-standard-approved [data-wasla-part="brand-copy"]{text-align:right}.wasla-standard-approved [data-wasla-part="store-name"]{font-size:18px!important}.wasla-standard-approved [data-wasla-part="store-logo"]{width:40px;height:40px}.wasla-standard-approved [data-wasla-part="store-tagline"]{font-size:14px}.wasla-standard-approved [data-wasla-part="hero-title"]{font-size:28px!important}}
+@media(min-width:640px){.wasla-standard-approved [data-wasla-part="main"]{padding-inline:24px!important}.wasla-standard-approved [data-wasla-part="brand-row"]{justify-content:flex-start}.wasla-standard-approved [data-wasla-part="brand-copy"]{text-align:right}.wasla-standard-approved [data-wasla-part="store-name"]{font-size:18px!important}.wasla-standard-approved [data-wasla-part="store-logo"]{width:40px;height:40px}.wasla-standard-approved [data-wasla-part="store-tagline"]{font-size:14px}.wasla-standard-approved [data-wasla-part="hero-title"]{font-size:28px!important}.wasla-standard-approved [data-wasla-part="thumbs"]{gap:12px}.wasla-standard-approved [data-wasla-part="thumbs"] i{max-width:80px}}
+@media(min-width:1024px){.wasla-standard-approved [data-wasla-layout="ordered"]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:32px;max-width:1152px;margin-inline:auto;padding:24px 24px 0}.wasla-standard-approved [data-wasla-layout="ordered"]>[data-wasla-part="main"]{padding:0!important}.wasla-standard-approved [data-wasla-layout="ordered"]>:nth-child(1){grid-column:1;grid-row:1/span 2}.wasla-standard-approved [data-wasla-layout="ordered"]>[data-wasla-section="hero"]{grid-column:2;grid-row:1;border-radius:24px;margin-bottom:16px}.wasla-standard-approved [data-wasla-layout="ordered"]>:nth-child(3){grid-column:2;grid-row:2}}
 </style>
 <div id="ssr-shell" class="wasla-standard-approved" data-wasla-page="standard" data-wasla-design-version="standard-approved-v1">
   ${renderHeader(input.header)}
