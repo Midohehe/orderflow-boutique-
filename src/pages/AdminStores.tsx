@@ -14,6 +14,7 @@ interface StoreRow {
   is_active: boolean;
   productCount: number;
   orderCount: number;
+  deletedOrderCount: number;
 }
 
 const AdminStores = () => {
@@ -27,29 +28,26 @@ const AdminStores = () => {
     if (!isAdmin) { setLoading(false); return; }
     (async () => {
       try {
-        const { data: profiles, error } = await supabase
-          .from("profiles")
-          .select("user_id, username, full_name, is_active")
-          .order("created_at", { ascending: false });
-        if (error) throw error;
-
-        const ids = (profiles || []).map((p: any) => p.user_id);
-        const [prodRes, ordRes] = await Promise.all([
-          supabase.from("products").select("owner_id").is("deleted_at", null).in("owner_id", ids),
-          supabase.from("orders").select("owner_id").in("owner_id", ids),
+        // Counted in the database: fetching rows to count them stops at the API row limit.
+        const [{ data: profiles, error }, { data: counts, error: countError }] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("user_id, username, full_name, is_active")
+            .order("created_at", { ascending: false }),
+          supabase.rpc("admin_owner_counts"),
         ]);
-        const pCount: Record<string, number> = {};
-        (prodRes.data || []).forEach((r: any) => { pCount[r.owner_id] = (pCount[r.owner_id] || 0) + 1; });
-        const oCount: Record<string, number> = {};
-        (ordRes.data || []).forEach((r: any) => { oCount[r.owner_id] = (oCount[r.owner_id] || 0) + 1; });
+        if (error) throw error;
+        if (countError) throw countError;
+        const byOwner = new Map((counts || []).map((c) => [c.owner_id, c]));
 
-        setRows((profiles || []).map((p: any) => ({
+        setRows((profiles || []).map((p) => ({
           user_id: p.user_id,
           username: p.username,
           full_name: p.full_name,
           is_active: p.is_active,
-          productCount: pCount[p.user_id] || 0,
-          orderCount: oCount[p.user_id] || 0,
+          productCount: byOwner.get(p.user_id)?.product_count ?? 0,
+          orderCount: byOwner.get(p.user_id)?.order_count ?? 0,
+          deletedOrderCount: byOwner.get(p.user_id)?.deleted_order_count ?? 0,
         })));
       } catch (e) {
         console.error(e);
@@ -95,7 +93,8 @@ const AdminStores = () => {
                 </div>
                 <div className="flex gap-4 text-sm text-muted-foreground">
                   <span>المنتجات: <strong className="text-foreground">{s.productCount}</strong></span>
-                  <span>الطلبيات: <strong className="text-foreground">{s.orderCount}</strong></span>
+                  <span>الطلبيات: <strong className="text-foreground">{s.orderCount.toLocaleString("en-US")}</strong></span>
+                  {s.deletedOrderCount > 0 && <span>المحذوفة: {s.deletedOrderCount.toLocaleString("en-US")}</span>}
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" className="flex-1 gap-2" onClick={() => navigate(`/dashboard/stores/${s.user_id}`)}>

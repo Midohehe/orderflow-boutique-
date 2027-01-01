@@ -28,6 +28,7 @@ const AdminStoreDetail = () => {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [orderCount, setOrderCount] = useState(0);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -39,13 +40,15 @@ const AdminStoreDetail = () => {
         const [profRes, prodRes, ordRes, walletRes] = await Promise.all([
           supabase.from("profiles").select("user_id, username, full_name, is_active").eq("user_id", userId).maybeSingle(),
           supabase.from("products").select("id, name, slug, price, is_visible, images").eq("owner_id", userId).is("deleted_at", null).order("created_at", { ascending: false }),
-          supabase.from("orders").select("id, customer_name, phone, city, status, price, created_at").eq("owner_id", userId).order("created_at", { ascending: false }).limit(50),
+          supabase.from("orders").select("id, customer_name, phone, city, status, price, created_at", { count: "exact" }).eq("owner_id", userId).eq("is_deleted", false).order("created_at", { ascending: false }).limit(50),
           supabase.from("wallets").select("balance").eq("user_id", userId).maybeSingle(),
         ]);
         if (profRes.error) throw profRes.error;
+        if (ordRes.error) throw ordRes.error;
         setProfile(profRes.data as Profile);
         setProducts((prodRes.data || []) as Product[]);
         setOrders((ordRes.data || []) as Order[]);
+        setOrderCount(ordRes.count ?? 0);
         setWalletBalance(walletRes.data?.balance ?? 0);
       } catch (e) {
         console.error(e);
@@ -85,7 +88,7 @@ const AdminStoreDetail = () => {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card><CardContent className="p-4 flex items-center gap-3"><Package className="w-8 h-8 text-primary" /><div><p className="text-xs text-muted-foreground">المنتجات</p><p className="text-xl font-bold">{products.length}</p></div></CardContent></Card>
-        <Card><CardContent className="p-4 flex items-center gap-3"><ShoppingCart className="w-8 h-8 text-primary" /><div><p className="text-xs text-muted-foreground">الطلبيات</p><p className="text-xl font-bold">{orders.length}</p></div></CardContent></Card>
+        <Card><CardContent className="p-4 flex items-center gap-3"><ShoppingCart className="w-8 h-8 text-primary" /><div><p className="text-xs text-muted-foreground">الطلبيات</p><p className="text-xl font-bold">{orderCount.toLocaleString("en-US")}</p></div></CardContent></Card>
         <Card><CardContent className="p-4 flex items-center gap-3"><Wallet className="w-8 h-8 text-primary" /><div><p className="text-xs text-muted-foreground">رصيد المحفظة</p><p className="text-xl font-bold">{(walletBalance ?? 0).toFixed(2)}</p></div></CardContent></Card>
         <Card><CardContent className="p-4"><p className="text-xs text-muted-foreground">الحالة</p><p className={`text-sm font-semibold ${profile.is_active ? "text-green-600" : "text-muted-foreground"}`}>{profile.is_active ? "نشط" : "موقوف"}</p></CardContent></Card>
       </div>

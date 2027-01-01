@@ -5101,6 +5101,15 @@ export type Database = {
         Args: { _order_ids: string[]; _store_id: string }
         Returns: number
       }
+      admin_owner_counts: {
+        Args: never
+        Returns: {
+          deleted_order_count: number
+          order_count: number
+          owner_id: string
+          product_count: number
+        }[]
+      }
       admin_user_directory: {
         Args: {
           _email_status?: string
