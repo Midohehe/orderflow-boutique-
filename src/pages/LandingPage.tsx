@@ -55,7 +55,7 @@ import {
   type OfferMatchContext,
 } from "@/lib/offers/runtime";
 import { LandingImage } from "@/components/LandingImage";
-import { landingHeroPreloadHref, buildLandingSrcSet, isOptimizableLandingImage } from "@/lib/landingImageUrl";
+import { landingHeroPreloadHref } from "@/lib/landingImageUrl";
 import { hasLandingSsrShell, dismissLandingSsrShell } from "@/lib/landingSsrDetect";
 import { deferMarketingPixels } from "@/lib/deferMarketingPixels";
 import {
@@ -506,16 +506,11 @@ const LandingPage = () => {
   }, []);
 
   // Preload LCP hero image as soon as URL is known (session cache or fetch).
-  // Mirror the <img> srcset/sizes so the browser preloads the SAME candidate it
-  // will actually render — preventing a wasteful double download on mobile.
+  // Must be the same URL LandingImage renders, or the image downloads twice.
   useEffect(() => {
     const href = product?.images?.[selectedImage] ?? product?.images?.[0];
     if (!href) return;
     const optimized = landingHeroPreloadHref(href);
-    const heroSizes = "(max-width: 640px) 90vw, (max-width: 1024px) 50vw, 480px";
-    const heroSrcSet = isOptimizableLandingImage(href)
-      ? buildLandingSrcSet(href, [400, 640, 800, 1080], { height: 800, format: "webp" })
-      : "";
     const id = "landing-lcp-preload";
     let link = document.getElementById(id) as HTMLLinkElement | null;
     if (!link) {
@@ -528,10 +523,6 @@ const LandingPage = () => {
     if (link.href !== optimized) {
       link.href = optimized;
       link.setAttribute("fetchpriority", "high");
-    }
-    if (heroSrcSet) {
-      link.setAttribute("imagesrcset", heroSrcSet);
-      link.setAttribute("imagesizes", heroSizes);
     }
     return () => {
       link?.remove();
@@ -2340,7 +2331,6 @@ const LandingPage = () => {
               width={800}
               height={800}
               priority
-              sizes="(max-width: 640px) 90vw, (max-width: 1024px) 50vw, 480px"
               className="w-full h-full object-contain p-4 transition-transform duration-500 group-hover:scale-105"
             />
             <span className="absolute bottom-3 left-3 bg-[#0f172a]/70 backdrop-blur-md text-white p-2.5 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-300 border border-white/10">
@@ -2370,7 +2360,6 @@ const LandingPage = () => {
                   alt=""
                   width={80}
                   height={80}
-                  sizes="80px"
                   className="w-full h-full object-contain p-1"
                 />
               </button>
@@ -2993,7 +2982,6 @@ const LandingPage = () => {
             alt={product.name}
             width={1200}
             height={1200}
-            sizes="100vw"
             className="max-w-full max-h-full object-contain rounded-2xl shadow-2xl p-2"
             onClick={(e) => e.stopPropagation()}
           />

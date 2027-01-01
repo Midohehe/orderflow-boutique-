@@ -1,4 +1,8 @@
-/** Supabase Storage → render/image (WebP + resize) for faster LCP on landing pages. */
+/**
+ * Landing image URLs, edge-cached through `/cdn/img`.
+ * Supabase image transformation (render/image) is not enabled on this project and
+ * answers 403, so originals are served. Uploads are already compressed.
+ */
 
 const SUPABASE_PUBLIC_OBJECT =
   /^(https:\/\/[^/]+)\/storage\/v1\/object\/public\/(.+)$/i;
@@ -34,35 +38,11 @@ export function wrapLandingCdnUrl(supabaseUrl: string, publicHost?: string | nul
 
 export function optimizeLandingImageUrl(
   src: string,
-  opts: LandingImageOptions,
+  _opts: LandingImageOptions,
   publicHost?: string | null
 ): string {
   if (!src) return src;
-  const match = src.match(SUPABASE_PUBLIC_OBJECT);
-  if (!match) return wrapLandingCdnUrl(src, publicHost);
-
-  const [, origin, objectPath] = match;
-  const params = new URLSearchParams();
-  params.set("width", String(Math.round(opts.width)));
-  if (opts.height) params.set("height", String(Math.round(opts.height)));
-  params.set("quality", String(opts.quality ?? 82));
-  params.set("resize", opts.resize ?? "contain");
-  if (opts.format === "webp") params.set("format", "webp");
-
-  const renderUrl = `${origin}/storage/v1/render/image/public/${objectPath}?${params.toString()}`;
-  return wrapLandingCdnUrl(renderUrl, publicHost);
-}
-
-export function buildLandingSrcSet(
-  src: string,
-  widths: number[],
-  opts: Omit<LandingImageOptions, "width"> = {},
-  publicHost?: string | null
-): string {
-  const unique = [...new Set(widths.filter((w) => w > 0))].sort((a, b) => a - b);
-  return unique
-    .map((w) => `${optimizeLandingImageUrl(src, { ...opts, width: w, format: "webp" }, publicHost)} ${w}w`)
-    .join(", ");
+  return wrapLandingCdnUrl(src, publicHost);
 }
 
 /** Hero LCP defaults — matches common breakpoints. */

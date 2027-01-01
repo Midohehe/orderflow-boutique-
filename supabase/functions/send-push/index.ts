@@ -58,6 +58,26 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
+    // Internal functions call with the service role key. Anyone else is a signed-in
+    // merchant, who may only notify a store they have access to.
+    const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    if (token !== Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")) {
+      const deny = (error: string, status: number) =>
+        new Response(JSON.stringify({ error }), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const { data: { user }, error: authError } = await admin.auth.getUser(token);
+      if (authError || !user) return deny("unauthorized", 401);
+      if (!store_id || user_id) return deny("store_id required", 400);
+      if (url && !/^\/(?![/\\])/.test(String(url))) return deny("invalid url", 400);
+      const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+        global: { headers: { Authorization: `Bearer ${token}` } },
+      });
+      const { data: allowed, error: accessError } = await caller.rpc("has_store_access", { _store_id: store_id });
+      if (accessError) throw accessError;
+      if (!allowed) return deny("forbidden", 403);
+    } else if (!store_id && !user_id) {
+      return new Response(JSON.stringify({ error: "store_id or user_id required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
     // If store_id, check store has push_enabled
     if (store_id) {
       const { data: store } = await admin.from("stores").select("push_enabled, owner_id").eq("id", store_id).maybeSingle();
