@@ -37,7 +37,7 @@
         function recover() {
           if (started) return;
           started = true;
-          var current = document.querySelector('script[type="module"][src]');
+          var current = document.querySelector('script[type="module"][src^="/assets/"]');
           fetch("/landing.html", { cache: "no-store" }).then(function (r) { return r.text(); }).then(function (text) {
             var next = new DOMParser().parseFromString(text, "text/html");
             var entry = next.querySelector('script[type="module"][src]');
@@ -67,7 +67,8 @@
         }
         addEventListener("error", function (e) {
           var t = e.target;
-          if (t && t.tagName === "SCRIPT" && t.type === "module") recover();
+          // Only our own build files: blocked analytics scripts must not restart the page.
+          if (t && t.tagName === "SCRIPT" && t.type === "module" && t.src.indexOf(location.origin + "/assets/") === 0) recover();
         }, true);
         addEventListener("vite:preloadError", recover);
       })();
